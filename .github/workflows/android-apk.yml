@@ -26,14 +26,9 @@ jobs:
         working-directory: android
         run: |
           if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.9 --distribution-type bin
-            chmod +x gradlew
+            gradle wrapper --gradle-version 8.7 --distribution-type bin
           fi
-          - name: Build Debug APK
-        working-directory: android
-        env:
-          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
-        run: ./gradlew :app:assembleDebug --no-daemon
+          chmod +x ./gradlew
 
       - name: Build Debug APK
         working-directory: android
