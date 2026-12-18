@@ -29,6 +29,11 @@ jobs:
             gradle wrapper --gradle-version 8.9 --distribution-type bin
             chmod +x gradlew
           fi
+          - name: Build Debug APK
+        working-directory: android
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Build Debug APK
         working-directory: android
