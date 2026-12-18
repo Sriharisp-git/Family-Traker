@@ -15,6 +15,14 @@
         android:supportsRtl="true"
         android:icon="@drawable/app_logo"
         android:roundIcon="@drawable/app_logo"
+        <receiver
+    android:name=".BootReceiver"
+    android:enabled="true"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+    </intent-filter>
+</receiver>
         android:theme="@style/Theme.AppCompat.Light.NoActionBar">
 
         <activity
