@@ -26,7 +26,7 @@ jobs:
         working-directory: android
         run: |
           if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
           fi
           chmod +x ./gradlew
 
