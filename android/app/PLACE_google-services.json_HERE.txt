@@ -1,1 +1,0 @@
-Firebase Console-la (https://console.firebase.google.com/) package name 'com.familytracker.app' vechu download panna 'google-services.json' file-ai indha 'android/app/' folder-la podunga.
