@@ -14,6 +14,9 @@ import com.google.android.gms.location.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class LocationService : Service() {
 
@@ -22,6 +25,7 @@ class LocationService : Service() {
     private val db = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
     private val channelId = "family_location_channel"
+    private var lastSavedTime = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -32,15 +36,35 @@ class LocationService : Service() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
                 val uid = auth.currentUser?.uid ?: return
-                val data = hashMapOf(
+                val now = System.currentTimeMillis()
+                val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))
+
+                val lastSeenData = hashMapOf<String, Any>(
                     "lat" to loc.latitude,
                     "lng" to loc.longitude,
                     "accuracy" to loc.accuracy,
-                    "updatedAt" to System.currentTimeMillis(),
+                    "updatedAt" to now,
+                    "dateKey" to dateKey,
                     "isOnline" to true
                 )
                 db.collection("locations").document(uid)
-                    .set(data, SetOptions.merge())
+                    .set(lastSeenData, SetOptions.merge())
+
+                // Timeline-la every 60s-ku oru point save pannum (Firestore write cost control)
+                if (now - lastSavedTime >= 60_000L) {
+                    lastSavedTime = now
+                    val point = hashMapOf<String, Any>(
+                        "lat" to loc.latitude,
+                        "lng" to loc.longitude,
+                        "accuracy" to loc.accuracy,
+                        "recordedAt" to now,
+                        "dateKey" to dateKey
+                    )
+                    db.collection("timeline")
+                        .document(uid)
+                        .collection("points")
+                        .add(point)
+                }
             }
         }
     }
@@ -48,13 +72,29 @@ class LocationService : Service() {
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(101, buildNotification())
+        getSharedPreferences("tracker_prefs", MODE_PRIVATE)
+            .edit().putBoolean("sharing_active", true).apply()
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 15000L)
-            .setMinUpdateIntervalMillis(10000L)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 15_000L)
+            .setMinUpdateIntervalMillis(10_000L)
             .build()
 
         fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val active = getSharedPreferences("tracker_prefs", MODE_PRIVATE)
+            .getBoolean("sharing_active", false)
+        if (active) {
+            val restart = Intent(applicationContext, LocationService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                applicationContext.startForegroundService(restart)
+            } else {
+                applicationContext.startService(restart)
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -67,7 +107,7 @@ class LocationService : Service() {
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle("Family Tracker")
-            .setContentText("Live location sharing is active")
+            .setContentText("Background location & timeline active")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
             .build()
@@ -80,8 +120,7 @@ class LocationService : Service() {
                 "Location Sharing",
                 NotificationManager.IMPORTANCE_LOW
             )
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 }
