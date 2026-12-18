@@ -4,39 +4,45 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.preference.PreferenceManager
 import android.text.InputType
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.MapView
-import com.google.android.gms.maps.OnMapReadyCallback
-import com.google.android.gms.maps.model.*
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
+class AdminMapActivity : AppCompatActivity() {
 
     private val db by lazy { FirebaseFirestore.getInstance() }
     private lateinit var mapView: MapView
-    private var googleMap: GoogleMap? = null
-
     private lateinit var membersContainer: LinearLayout
     private lateinit var timelineSummary: TextView
     private lateinit var dateInput: EditText
 
     private var selectedUid: String? = null
     private var selectedName: String = ""
-    private var currentPolyline: Polyline? = null
-    private val routeMarkers = mutableListOf<Marker>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // OpenStreetMap config (Free, no API key needed)
+        Configuration.getInstance().load(
+            applicationContext,
+            PreferenceManager.getDefaultSharedPreferences(applicationContext)
+        )
+        Configuration.getInstance().userAgentValue = packageName
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#F1F5F9"))
@@ -48,8 +54,8 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
         }
 
         val title = TextView(this).apply {
-            text = "Admin Route & Timeline"
-            textSize = 22f
+            text = "Admin Route & Timeline (Free Map)"
+            textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
         }
@@ -89,16 +95,19 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
         dateRow.addView(reloadRouteBtn)
 
         mapView = MapView(this).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            controller.setZoom(14.0)
+            // Default center (Tamil Nadu)
+            controller.setCenter(GeoPoint(11.1085, 77.3411))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 (300 * resources.displayMetrics.density).toInt()
             )
-            onCreate(savedInstanceState)
-            getMapAsync(this@AdminMapActivity)
         }
 
         timelineSummary = TextView(this).apply {
-            text = "Oru family member-ai select pannunga — route map-la varum."
+            text = "Oru family member-ai select pannunga — free route map-la varum."
             textSize = 13f
             setTextColor(Color.parseColor("#0F172A"))
             setBackgroundColor(Color.WHITE)
@@ -120,12 +129,6 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
         setContentView(scroll)
 
         observeMembersAndLastSeen()
-    }
-
-    override fun onMapReady(map: GoogleMap) {
-        googleMap = map
-        map.uiSettings.isZoomControlsEnabled = true
-        selectedUid?.let { loadDailyPolyline(it, selectedName) }
     }
 
     private fun observeMembersAndLastSeen() {
@@ -162,7 +165,7 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
                     }
 
                     val routeBtn = Button(this).apply {
-                        text = "Show Polyline Route"
+                        text = "Show Free Route Map"
                         isAllCaps = false
                         setOnClickListener {
                             selectedUid = uid
@@ -180,7 +183,6 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
     }
 
     private fun loadDailyPolyline(uid: String, memberName: String) {
-        val map = googleMap ?: return
         val dateKey = dateInput.text.toString().trim()
         val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
 
@@ -191,53 +193,56 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
             .orderBy("recordedAt", Query.Direction.ASCENDING)
             .get()
             .addOnSuccessListener { snaps ->
-                currentPolyline?.remove()
-                routeMarkers.forEach { it.remove() }
-                routeMarkers.clear()
+                mapView.overlays.clear()
 
                 val points = snaps.documents.mapNotNull { d ->
                     val lat = d.getDouble("lat")
                     val lng = d.getDouble("lng")
                     val ts = d.getLong("recordedAt") ?: 0L
-                    if (lat != null && lng != null) Pair(LatLng(lat, lng), ts) else null
+                    if (lat != null && lng != null) Pair(GeoPoint(lat, lng), ts) else null
                 }
 
                 if (points.isEmpty()) {
                     timelineSummary.text = "$memberName — $dateKey route points illa."
+                    mapView.invalidate()
                     return@addOnSuccessListener
                 }
 
-                val latLngs = points.map { it.first }
-                currentPolyline = map.addPolyline(
-                    PolylineOptions()
-                        .addAll(latLngs)
-                        .width(10f)
-                        .color(Color.parseColor("#0F766E"))
-                )
+                val geoPoints = points.map { it.first }
+
+                val line = Polyline().apply {
+                    setPoints(geoPoints)
+                    outlinePaint.color = Color.parseColor("#0F766E")
+                    outlinePaint.strokeWidth = 10f
+                }
+                mapView.overlays.add(line)
 
                 val start = points.first()
                 val end = points.last()
 
-                routeMarkers += map.addMarker(
-                    MarkerOptions()
-                        .position(start.first)
-                        .title("Start: $memberName")
-                        .snippet(timeFmt.format(Date(start.second)))
-                        .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN))
-                )!!
+                val startMarker = Marker(mapView).apply {
+                    position = start.first
+                    title = "Start: $memberName (${timeFmt.format(Date(start.second))})"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+                mapView.overlays.add(startMarker)
 
-                routeMarkers += map.addMarker(
-                    MarkerOptions()
-                        .position(end.first)
-                        .title("Last Seen: $memberName")
-                        .snippet(timeFmt.format(Date(end.second)))
-                        .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED))
-                )!!
+                val endMarker = Marker(mapView).apply {
+                    position = end.first
+                    title = "Last Seen: $memberName (${timeFmt.format(Date(end.second))})"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                }
+                mapView.overlays.add(endMarker)
 
-                val boundsBuilder = LatLngBounds.Builder()
-                latLngs.forEach { boundsBuilder.include(it) }
-                map.animateCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 120))
+                if (geoPoints.size > 1) {
+                    val box = BoundingBox.fromGeoPoints(geoPoints)
+                    mapView.zoomToBoundingBox(box, true, 80)
+                } else {
+                    mapView.controller.setZoom(16.0)
+                    mapView.controller.setCenter(start.first)
+                }
 
+                mapView.invalidate()
                 timelineSummary.text =
                     "$memberName ($dateKey) • ${points.size} points • " +
                     "Start ${timeFmt.format(Date(start.second))} → Last ${timeFmt.format(Date(end.second))}"
@@ -311,8 +316,13 @@ class AdminMapActivity : AppCompatActivity(), OnMapReadyCallback {
             }
     }
 
-    override fun onResume() { super.onResume(); mapView.onResume() }
-    override fun onPause() { mapView.onPause(); super.onPause() }
-    override fun onDestroy() { mapView.onDestroy(); super.onDestroy() }
-    override fun onLowMemory() { super.onLowMemory(); mapView.onLowMemory() }
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mapView.onPause()
+    }
 }
