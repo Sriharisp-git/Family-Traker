@@ -25,7 +25,7 @@ class MainActivity : AppCompatActivity() {
     private val db by lazy { FirebaseFirestore.getInstance() }
 
     // Ungal admin email-ai inga maathikonga
-    private val adminEmail = "admin@familytracker.local"
+    private val adminEmail = "srihari35143@gmail.com"
 
     private lateinit var statusPill: TextView
     private lateinit var authCard: LinearLayout
